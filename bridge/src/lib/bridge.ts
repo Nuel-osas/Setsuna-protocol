@@ -119,7 +119,9 @@ export async function runTransfer(
 ) {
   // A transfer rebuilt from its burn (found by wallet or hash on another device) has no Bridge Kit
   // state to retry: our own legs pick it up from the burn, whichever chain sent it.
-  const rebuilt = !!t.steps.burn.tx && !t.result;
+  // A Circle delivery that is ready to claim, or that the user now claims themselves, goes the same way:
+  // retrying Bridge Kit would only wait on Circle's forwarder again.
+  const rebuilt = !!t.steps.burn.tx && (!t.result || (!!t.gasInUsdc && (!!t.claimMode || t.state === "claim")));
   if (viaKit(from.chain, to.chain) && !rebuilt) {
     if (!from.wallet) throw new Error(`Connect a wallet on ${from.chain.name} to continue.`);
     return runKit(t, { chain: from.chain, wallet: from.wallet }, to, emit);
@@ -226,6 +228,10 @@ async function runCustom(
         const m = await irisMessage(t.network, from.chain.domain, t.steps.burn.tx!);
         if (m?.forwardTx) return landed(t, to.chain, emit, m.forwardTx, "Delivered by Circle");
         if (await messageUsed(to.chain, att.message)) return landed(t, to.chain, emit, undefined, "Delivered");
+        if (m?.forwardFailed) {
+          t.steps.mint.state = "idle";
+          return patch(t, { state: "claim", note: forwardFailedNote(to.chain) }, emit);
+        }
         await new Promise((r) => setTimeout(r, 5000));
       }
       t.steps.mint.state = "idle";
@@ -300,8 +306,19 @@ export async function checkTransfer(t: Transfer): Promise<Transfer | null> {
     landed(u, d, quiet, undefined, "Already minted");
     return u;
   }
+  // Circle gave up delivering: offer the claim now rather than leave the transfer waiting on Circle.
+  if (t.gasInUsdc && !t.claimMode && m.forwardFailed && t.state !== "claim") {
+    u.steps.attest = { state: "done" };
+    u.steps.mint = { state: "idle" };
+    u.state = "claim";
+    u.note = forwardFailedNote(d);
+    u.error = undefined;
+    return u;
+  }
   return null;
 }
+
+const forwardFailedNote = (to: Chain) => `Circle couldn't deliver this transfer, so it's waiting for you to claim it on ${to.name}.`;
 
 const txUrlFor = (c: Chain, hash: string) => c.explorer?.replace("{hash}", hash);
 
