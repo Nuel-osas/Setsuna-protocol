@@ -165,6 +165,9 @@ export async function irisMessage(network: Network, srcDomain: number, burnTx: s
       attestation: m.attestation as string,
       eventNonce: String(m.eventNonce ?? ""),
       forwardTx: (m.forwardTxHash as string | undefined) || undefined,
+      // Circle tried to deliver and gave up (seen: forwardErrorCode INTERNAL_ERROR on Sui → Solana, 8 Dec
+      // 2026). The attested message can still be received by anyone unless the burn named a caller.
+      forwardFailed: m.forwardState === "FAILED",
     };
   } catch {
     return null;
