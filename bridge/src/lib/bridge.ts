@@ -246,7 +246,7 @@ async function runCustom(
     if (!to.wallet) throw new Error(`Connect a wallet on ${to.chain.name} to claim.`);
     const fees = t.claimMode === "cheap" && to.chain.ecosystem === "evm" ? await cheapFees(to.chain) : undefined;
     const mintTx = await mint({
-      network: t.network, chain: to.chain, wallet: to.wallet, source: from.chain, ...att, fees,
+      network: t.network, chain: to.chain, wallet: to.wallet, source: from.chain, ...att, recipient: t.recipient, fees,
       onSent: (hash) => {
         t.steps.mint = { state: "live", tx: hash, url: txUrlFor(to.chain, hash) };
         patch(t, { state: fees ? "waiting" : "live" }, emit);

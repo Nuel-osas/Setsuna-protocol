@@ -34,6 +34,8 @@ export type BurnArgs = {
 // fees caps the claim's gas price (it then waits for a dip); onSent reports the hash as soon as it's signed.
 export type MintArgs = {
   network: Network; chain: Chain; wallet: Connected; source: Chain; message: string; attestation: string; eventNonce: string;
+  /** The recipient the transfer was started with, if known: a hint for whose USDC account it pays. */
+  recipient?: string;
   fees?: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }; onSent?: (tx: string) => void;
 };
 
@@ -302,13 +304,61 @@ function burnTokenOf(message: string): `0x${string}` {
   return `0x${hex.slice(304, 368)}`;
 }
 
+/** The mint recipient in an attested CCTP V2 message: bytes 184–216, right after the burn token. */
+function mintRecipientOf(message: string): Uint8Array {
+  const hex = message.replace(/^0x/, "");
+  if (hex.length < 432 || !/^[0-9a-fA-F]+$/.test(hex)) throw new Error("The attested message is malformed, so the mint can't be built.");
+  return Uint8Array.from(Buffer.from(hex.slice(368, 432), "hex"));
+}
+
+/**
+ * The wallet whose USDC account a Solana transfer pays. Bridge Kit builds the claim for the USDC account
+ * of `destinationAddress`, so naming the connected wallet failed simulation whenever someone else
+ * claimed (seen 9 Dec 2026: a 20 USDC Sui → Solana transfer claimed from a wallet that wasn't its
+ * recipient). The burn fixed the account; the claiming wallet only pays the fee.
+ */
+export async function solanaRecipientOwner(chain: Chain, message: string, candidates: (string | undefined)[]): Promise<string> {
+  const [{ PublicKey }, { getAssociatedTokenAddressSync }] = await Promise.all([import("@solana/web3.js"), import("@solana/spl-token")]);
+  const account = new PublicKey(mintRecipientOf(message));
+  const usdc = new PublicKey(chain.usdc!);
+  const owns = (owner: string) => {
+    try {
+      return getAssociatedTokenAddressSync(usdc, new PublicKey(owner), true).equals(account);
+    } catch {
+      return false;
+    }
+  };
+  for (const c of candidates) if (c && owns(c)) return c;
+  // Someone else's account: its owner is recorded on the token account, if it exists yet.
+  let info: { mint?: string; owner?: string } | undefined;
+  let exists: boolean;
+  try {
+    const r = await fetch(chain.rpc!, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getAccountInfo", params: [account.toBase58(), { encoding: "jsonParsed" }] }),
+    });
+    const v = (await r.json()).result?.value;
+    if (v === undefined) throw new Error("no result");
+    exists = v !== null;
+    info = v?.data?.parsed?.info;
+  } catch {
+    throw new Error("Couldn't read which Solana wallet this transfer pays. Try again.");
+  }
+  if (!exists) throw new Error(`This transfer pays a USDC account on ${chain.name} that doesn't exist yet. Connect the recipient's wallet to claim it.`);
+  if (info?.mint === usdc.toBase58() && info.owner && owns(info.owner)) return info.owner;
+  throw new Error(`This transfer pays a ${chain.name} token account that isn't a standard USDC account, so Setsuna can't build the claim.`);
+}
+
 async function solanaMint(a: MintArgs) {
   const adapter = (await solanaAdapter(a.wallet, a.chain)) as unknown as ActionAdapter;
   const source = v2Def(a.source);
   const fromChain = "usdcAddress" in source && source.usdcAddress ? source : { ...source, usdcAddress: burnTokenOf(a.message) };
+  // Any wallet can claim: it pays the fee (and the account's rent if it's new), the USDC goes to the recipient.
+  const destinationAddress = await solanaRecipientOwner(a.chain, a.message, [a.wallet.address, a.recipient]);
   const p = await adapter.prepareAction("cctp.v2.receiveMessage", {
     eventNonce: a.eventNonce, attestation: a.attestation, message: a.message,
-    fromChain, toChain: bkDef(a.chain.id), destinationAddress: a.wallet.address,
+    fromChain, toChain: bkDef(a.chain.id), destinationAddress,
   }, { chain: a.chain.id, address: a.wallet.address });
   return p.execute();
 }
