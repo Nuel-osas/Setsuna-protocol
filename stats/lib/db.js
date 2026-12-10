@@ -1,5 +1,6 @@
-// Postgres on Railway (STATS_DATABASE_URL): the chain-scan cache and last report, so a refresh never
-// re-reads history, and Setsuna Bridge transfers, which leave no Setsuna mark on chain.
+// Postgres on Neon (STATS_DATABASE_URL; on Railway until its trial lapsed in November 2026): the
+// chain-scan cache and last report, so a refresh never re-reads history, and Setsuna Bridge transfers,
+// which leave no Setsuna mark on chain.
 // Optional: without the URL the stats page falls back to its checked-in checkpoint.
 import postgres from "postgres";
 
