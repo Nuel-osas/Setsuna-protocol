@@ -68,25 +68,32 @@ export async function monPriceUSD() {
  * Earn volume counts every deposit and every withdrawal at its asset value: USDC and AUSD at $1,
  * MON at `monPrice` (today's price, not the price on the day). Moves between setsUSDC and
  * setsAUSD's own position are not counted twice.
+ *
+ * `deadline` (ms since epoch) bounds the log reading: past it, each event stops where it got to and
+ * the report says it is still catching up (`snapshot.catching_up`, `through_block` the lowest block
+ * every event has been read to). The cache keeps that progress, so the next run carries on from there.
  */
-export async function computeUsage({ client, cache, team, incentivized = [], monPrice = null }) {
+export async function computeUsage({ client, cache, team, incentivized = [], monPrice = null, deadline = Infinity }) {
   const teamSet = new Set(team.map((a) => getAddress(a)));
   const paid = new Set(incentivized.map((a) => getAddress(a)));
   const group = (a) => (teamSet.has(a) ? "team" : paid.has(a) ? "incentivized" : "organic");
   const head = await client.getBlock();
   cache.logs ??= {};
   cache.times ??= {};
+  let readTo = head.number;
 
   async function logs(address, event, from = FROM) {
     const key = `${address.toLowerCase()}:${event.name}`;
     const hit = cache.logs[key] ? JSON.parse(cache.logs[key], unbig) : { to: from - 1n, rows: [] };
     const spans = [];
     for (let s = hit.to + 1n; s <= head.number; s += 10_000n) spans.push([s, s + 9_999n > head.number ? head.number : s + 9_999n]);
-    for (let i = 0; i < spans.length; i += 8) {
-      const got = (await Promise.all(spans.slice(i, i + 8).map(([fromBlock, toBlock]) => client.getLogs({ address, event, fromBlock, toBlock })))).flat();
+    for (let i = 0; i < spans.length && Date.now() < deadline; i += 8) {
+      const batch = spans.slice(i, i + 8);
+      const got = (await Promise.all(batch.map(([fromBlock, toBlock]) => client.getLogs({ address, event, fromBlock, toBlock })))).flat();
       hit.rows.push(...got.map((l) => ({ address: l.address, blockNumber: l.blockNumber, args: l.args })));
+      hit.to = batch[batch.length - 1][1];
     }
-    hit.to = head.number;
+    if (hit.to < readTo) readTo = hit.to;
     cache.logs[key] = JSON.stringify(hit, big);
     return hit.rows;
   }
@@ -240,7 +247,10 @@ export async function computeUsage({ client, cache, team, incentivized = [], mon
     .sort((a, b) => (a.first_seen < b.first_seen ? -1 : 1));
 
   return {
-    snapshot: { through_block: Number(head.number), at: iso(now), network: "Monad mainnet (chain 143)", mon_price_usd: monPrice, team_wallets: teamSet.size, incentivized_wallets: paid.size },
+    snapshot: {
+      through_block: Number(readTo), at: iso(now), network: "Monad mainnet (chain 143)", mon_price_usd: monPrice, team_wallets: teamSet.size, incentivized_wallets: paid.size,
+      ...(readTo < head.number ? { catching_up: true, head_block: Number(head.number) } : {}),
+    },
     scorecard,
     activity,
     daily,

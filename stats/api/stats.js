@@ -15,6 +15,9 @@ import { keeperHealth, vaultUpkeep } from "../lib/ops.js";
 export const config = { maxDuration: 60 };
 
 const FRESH_MS = 60_000;
+// Log reading stops this long after a build starts, leaving the rest of the 60 s for the report, the
+// accounts and saving. A scan further behind than that saves its progress and carries on next time.
+const SCAN_BUDGET_MS = 35_000;
 const data = (name) => readFile(new URL(`../data/${name}`, import.meta.url), "utf8").then(JSON.parse);
 const client = createPublicClient({ transport: http(process.env.MONAD_RPC_URL ?? "https://rpc2.monad.xyz", { retryCount: 3, timeout: 20_000 }) });
 let cache;
@@ -28,6 +31,7 @@ async function loadCache(sql) {
 }
 
 async function build() {
+  const deadline = Date.now() + SCAN_BUDGET_MS;
   const sql = db();
   if (sql) await ready(sql);
   await loadCache(sql);
@@ -39,7 +43,7 @@ async function build() {
   ]);
   const teamAll = team.wallets.map((w) => w.address);
   const teamEvm = teamAll.filter((a) => isAddress(a)); // the list also holds Sui wallets, for the bridge
-  const report = await computeUsage({ client, cache, team: teamEvm, incentivized, monPrice: await monPriceUSD() });
+  const report = await computeUsage({ client, cache, team: teamEvm, incentivized, monPrice: await monPriceUSD(), deadline });
   report.accounts = await accounts(report.wallets, teamEvm);
   report.bridge = sql ? summarize(await sql`select * from bridge_transfers`, teamAll, incentivized, carried) : null;
   report.vaults = await vaultUpkeep(client);
@@ -75,14 +79,17 @@ async function accounts(walletRows, team) {
   }
 }
 
+// A report still catching up is never fresh, so every visit carries the scan on.
+const fresh = (report, at) => Date.now() - at < FRESH_MS && !report?.snapshot?.catching_up;
+
 export async function GET() {
   try {
-    if (memo.report && Date.now() - memo.at < FRESH_MS) return reply(memo.report, false);
+    if (memo.report && fresh(memo.report, memo.at)) return reply(memo.report, false);
     if (!memo.report) {
       const sql = db();
       const saved = sql ? await kvGet(sql, "report").catch(() => null) : null;
       if (saved) memo = { ...memo, at: saved.at, report: saved.value };
-      if (saved && Date.now() - saved.at < FRESH_MS) return reply(saved.value, false);
+      if (saved && fresh(saved.value, saved.at)) return reply(saved.value, false);
     }
     if (memo.report) {
       // Answer now with the last report; the rebuild finishes after the response.
