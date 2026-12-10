@@ -149,7 +149,7 @@
     const teamOnly = !wallets.external && wallets.team;
     tk.append(b, ` external wallets so far against a target of ${fmt(wallets.target_low)}–${fmt(wallets.target_high)}.`, teamOnly ? " All activity so far is the team's own, shown apart." : " Team wallets are counted apart and never as users.");
     $("meta").replaceChildren(
-      el("span", null, `Through block ${d3.format(",")(s.through_block)}`),
+      el("span", null, `Through block ${d3.format(",")(s.through_block)}${s.catching_up ? ` · catching up to ${d3.format(",")(s.head_block)}, refresh to continue` : ""}`),
       el("span", null, `Chain time ${d3.utcFormat("%b %-d, %H:%M UTC")(new Date(s.at))}`),
       el("span", null, `${s.team_wallets} team wallets excluded`),
       el("span", null, `${s.incentivized_wallets} rewarded wallets listed`),
