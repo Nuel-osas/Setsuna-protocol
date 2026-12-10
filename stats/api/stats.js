@@ -32,12 +32,16 @@ async function build() {
   if (sql) await ready(sql);
   await loadCache(sql);
   // team.json is kept out of git (the repo is public); without it no wallet counts as team.
-  const [team, incentivized] = await Promise.all([data("team.json").catch(() => ({ wallets: [] })), data("incentivized.json")]);
+  const [team, incentivized, carried] = await Promise.all([
+    data("team.json").catch(() => ({ wallets: [] })),
+    data("incentivized.json"),
+    data("bridge-carryover.json").catch(() => null),
+  ]);
   const teamAll = team.wallets.map((w) => w.address);
   const teamEvm = teamAll.filter((a) => isAddress(a)); // the list also holds Sui wallets, for the bridge
   const report = await computeUsage({ client, cache, team: teamEvm, incentivized, monPrice: await monPriceUSD() });
   report.accounts = await accounts(report.wallets, teamEvm);
-  report.bridge = sql ? summarize(await sql`select * from bridge_transfers`, teamAll, incentivized) : null;
+  report.bridge = sql ? summarize(await sql`select * from bridge_transfers`, teamAll, incentivized, carried) : null;
   report.vaults = await vaultUpkeep(client);
   if (sql) await Promise.all([kvSet(sql, "scan-cache", cache), kvSet(sql, "report", report)]);
   return report;
