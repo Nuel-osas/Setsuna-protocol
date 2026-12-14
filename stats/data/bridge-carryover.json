@@ -1,0 +1,5 @@
+{
+  "volumeUSDC": 4231.82,
+  "note": "bridge volume from before the old records went offline in November 2026 ($5,020 last seen in total, less $788.18 of spot and Earn).",
+  "how": "The bridge records lived only in the Railway database, which went offline when its trial lapsed (found 28 Nov 2026). The last total seen before then was $5,020 for everything moved through Setsuna (bridge, Earn and spot), as reported by the team on 10 Dec 2026. Spot and Earn rebuild from Monad logs: $788.18 on 10 Dec 2026 (through block 129,659,810, MON at that day's price), of which $0.91 came after 11 Nov. So the bridge share is 5020 - 788.18 = 4231.82 USDC. Transfers after the outage that can be verified with Circle are stored as rows instead (e.g. the 8 Dec 2026 Sui -> Solana transfer). If the Railway records are recovered, import them and delete this file."
+}

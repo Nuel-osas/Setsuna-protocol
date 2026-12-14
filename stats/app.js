@@ -156,7 +156,7 @@
     );
     ops(report.keepers, report.vaults);
     users(report.accounts);
-    bridge(report.bridge);
+    bridge(report.bridge, report.activity);
     requestAnimationFrame(fitNumbers);
     // The pixel font is wider than its fallback, so fit again once it has loaded.
     document.fonts?.ready.then(fitNumbers);
@@ -279,11 +279,17 @@
   }
 
   // Setsuna Bridge: transfers reported by bridge.setsuna.finance and checked against Circle's record.
-  function bridge(b) {
+  function bridge(b, activity) {
     $("bridge").hidden = !b;
     if (!b) return;
     const t = b.totals;
     const all = (k) => GROUPS.reduce((sum, g) => sum + (t[g][k] ?? 0), 0);
+    // Bridge volume from before the current records began is known only as a total.
+    const carried = b.carriedOver?.volumeUSDC ?? 0;
+    const bridgeVolume = all("volumeUSDC") + carried;
+    const carriedNote = carried ? ` Includes $${fmt(carried, "USDC")} carried over: ${b.carriedOver.note}` : "";
+    const spotEarn = activity?.find((r) => r.metric === "totalVolumeUSD");
+    const spotEarnAll = spotEarn && spotEarn.organic !== null ? GROUPS.reduce((sum, g) => sum + (spotEarn[g] ?? 0), 0) : null;
     const split = (k, unit) => GROUPS.map((g) => `${NAMES[g]} ${unit === "USDC" ? "$" : ""}${fmt(t[g][k], unit)}`).join(" · ");
     const card = (label, value, def) => {
       const c = el("article", "st-card");
@@ -295,14 +301,21 @@
       return c;
     };
     $("bridge-cards").replaceChildren(
-      card("Bridge volume", `$${fmt(all("volumeUSDC"), "USDC")}`, `All transfers, team included. ${split("volumeUSDC", "USDC")}.`),
+      card(
+        "Moved through Setsuna",
+        spotEarnAll === null ? "—" : `$${fmt(bridgeVolume + spotEarnAll, "USDC")}`,
+        spotEarnAll === null
+          ? "Needs the MON price for Earn volume, which couldn't be read just now."
+          : `Bridge, Earn and spot, team included. Bridge $${fmt(bridgeVolume, "USDC")} · spot and Earn $${fmt(spotEarnAll, "USDC")}.`,
+      ),
+      card("Bridge volume", `$${fmt(bridgeVolume, "USDC")}`, `All transfers, team included. Recorded: ${split("volumeUSDC", "USDC")}.${carriedNote}`),
       card("Transfers", fmt(all("transfers")), `${split("transfers")}.`),
       card("Wallets", fmt(all("wallets")), `Sending wallets. ${split("wallets")}.`),
       card("Gas paid in USDC", fmt(all("delivered")), `Transfers Circle delivered, gas taken from the USDC. ${split("delivered")}. ${fmt(all("sponsored"))} of them had their Monad gas paid by Setsuna.`),
     );
-    $("bridge-note").textContent = b.since
+    $("bridge-note").textContent = (b.since
       ? `Recorded since ${d3.utcFormat("%b %-d")(new Date(b.since))}. Transfers before tracking began are included only where they could be traced to known wallets.`
-      : "No bridge transfers recorded yet.";
+      : "No bridge transfers recorded yet.") + (carried ? " The carried-over volume is a total only, so counts, charts and tables cover recorded transfers." : "");
     legend("legend-bridge");
     stacked("chart-bridge", b.daily, "volume_usdc", "USDC");
     fill("bridge-routes", b.routes, [(r) => r.route, (r) => fmt(r.transfers), (r) => fmt(r.volumeUSDC, "USDC"), (r) => fmt(r.organicUSDC, "USDC")]);

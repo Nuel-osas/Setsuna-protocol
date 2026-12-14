@@ -73,8 +73,12 @@ const GROUPS = ["organic", "incentivized", "team"];
 const day = (d) => new Date(d).toISOString().slice(0, 10);
 const round = (n) => Math.round(n * 100) / 100;
 
-/** Totals, daily volume, routes and recent transfers from stored rows. */
-export function summarize(rows, team, paid) {
+/**
+ * Totals, daily volume, routes and recent transfers from stored rows. `carried` is bridge volume from
+ * before these records begin (data/bridge-carryover.json): only a total, so it adds to the headline
+ * volume and nothing else.
+ */
+export function summarize(rows, team, paid, carried = null) {
   const teamSet = new Set(team.map((a) => a.toLowerCase()));
   const paidSet = new Set(paid.map((a) => a.toLowerCase()));
   const group = (r) =>
@@ -109,5 +113,6 @@ export function summarize(rows, team, paid) {
     routes: Object.values(routes).sort((a, b) => b.volumeUSDC - a.volumeUSDC),
     recent: [...items].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 25),
     since: items.length ? items.reduce((m, i) => (i.at < m ? i.at : m), items[0].at) : null,
+    carriedOver: Number.isFinite(carried?.volumeUSDC) && carried.volumeUSDC > 0 ? { volumeUSDC: round(carried.volumeUSDC), note: String(carried.note ?? "") } : null,
   };
 }
